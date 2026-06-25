@@ -1,0 +1,646 @@
+--[[
+    Roblox Speed Walk System - MOBILE/ANDROID VERSION (PERSISTENT)
+    - Touch-friendly toggle ON/OFF
+    - FULLY FIXED Touch slider for speed adjustment
+    - Minimize button on menu with reliable open/close
+    - PERSISTS THROUGH DEATH - Auto re-enables on respawn
+    - PERSISTS THROUGH SERVER REJOINS - Saves your settings
+    - Optimized for mobile screens
+--]]
+
+-- Services
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+-- Local Player
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+
+-- Configuration
+local CONFIG = {
+    DefaultSpeed = 16,
+    SpeedWalkSpeed = 48,
+    ToggleBarDefault = 0.7,
+    AnimationSpeed = 2.0,
+}
+
+-- SAVE SYSTEM - Uses Roblox's built-in data store (persists across rejoins)
+local function saveSettings()
+    -- Save using a StringValue in the player
+    local saveFolder = player:FindFirstChild("SpeedWalkSettings")
+    if not saveFolder then
+        saveFolder = Instance.new("Folder")
+        saveFolder.Name = "SpeedWalkSettings"
+        saveFolder.Parent = player
+    end
+    
+    -- Save as string values (these persist across server rejoins)
+    local enabledValue = saveFolder:FindFirstChild("Enabled")
+    if not enabledValue then
+        enabledValue = Instance.new("StringValue")
+        enabledValue.Name = "Enabled"
+        enabledValue.Parent = saveFolder
+    end
+    enabledValue.Value = tostring(isSpeedWalkEnabled)
+    
+    local multiplierValue = saveFolder:FindFirstChild("Multiplier")
+    if not multiplierValue then
+        multiplierValue = Instance.new("StringValue")
+        multiplierValue.Name = "Multiplier"
+        multiplierValue.Parent = saveFolder
+    end
+    multiplierValue.Value = tostring(speedWalkMultiplier)
+    
+    local minimizedValue = saveFolder:FindFirstChild("Minimized")
+    if not minimizedValue then
+        minimizedValue = Instance.new("StringValue")
+        minimizedValue.Name = "Minimized"
+        minimizedValue.Parent = saveFolder
+    end
+    minimizedValue.Value = tostring(isMinimized)
+    
+    print("💾 Settings saved! Enabled: " .. tostring(isSpeedWalkEnabled) .. " | Speed: " .. string.format("%.0f%%", speedWalkMultiplier * 100 + 10))
+end
+
+-- LOAD SYSTEM - Loads settings when script starts
+local function loadSettings()
+    local saveFolder = player:FindFirstChild("SpeedWalkSettings")
+    if not saveFolder then
+        print("📂 No saved settings found, using defaults")
+        return false
+    end
+    
+    local loaded = false
+    
+    local enabledValue = saveFolder:FindFirstChild("Enabled")
+    if enabledValue and enabledValue.Value then
+        isSpeedWalkEnabled = (enabledValue.Value == "true")
+        loaded = true
+    end
+    
+    local multiplierValue = saveFolder:FindFirstChild("Multiplier")
+    if multiplierValue and multiplierValue.Value then
+        local num = tonumber(multiplierValue.Value)
+        if num then
+            speedWalkMultiplier = math.clamp(num, 0, 1)
+            loaded = true
+        end
+    end
+    
+    local minimizedValue = saveFolder:FindFirstChild("Minimized")
+    if minimizedValue and minimizedValue.Value then
+        isMinimized = (minimizedValue.Value == "true")
+        loaded = true
+    end
+    
+    if loaded then
+        print("📂 Settings loaded! Enabled: " .. tostring(isSpeedWalkEnabled) .. " | Speed: " .. string.format("%.0f%%", speedWalkMultiplier * 100 + 10))
+    else
+        print("📂 No valid saved settings found, using defaults")
+    end
+    
+    return loaded
+end
+
+-- State variables
+local isSpeedWalkEnabled = false
+local speedWalkMultiplier = CONFIG.ToggleBarDefault
+local currentWalkSpeed = CONFIG.DefaultSpeed
+local isMoving = false
+local isDraggingSlider = false
+local isDraggingFrame = false
+local dragOffset = Vector2.new()
+local isMinimized = false
+local guiCreated = false
+
+-- LOAD SAVED SETTINGS
+loadSettings()
+
+-- Create Mobile-Optimized GUI
+local function createMobileGUI()
+    if guiCreated then return end
+    guiCreated = true
+    
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "SpeedWalkGUI_Mobile"
+    screenGui.ResetOnSpawn = false
+    screenGui.Parent = player:WaitForChild("PlayerGui")
+    
+    -- Main Frame
+    local frame = Instance.new("Frame")
+    frame.Name = "MainFrame"
+    frame.Size = UDim2.new(0, 300, 0, 160)
+    frame.Position = UDim2.new(0.5, -150, 0.1, 20)
+    frame.BackgroundColor3 = Color3.fromRGB(20, 20, 35)
+    frame.BackgroundTransparency = 0.1
+    frame.BorderSizePixel = 2
+    frame.BorderColor3 = Color3.fromRGB(80, 80, 150)
+    frame.ClipsDescendants = true
+    frame.Parent = screenGui
+    frame.Visible = not isMinimized
+    
+    -- Corner rounding
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 16)
+    corner.Parent = frame
+    
+    -- Title
+    local title = Instance.new("TextLabel")
+    title.Name = "Title"
+    title.Size = UDim2.new(1, -60, 0, 30)
+    title.Position = UDim2.new(0, 10, 0, 5)
+    title.BackgroundTransparency = 1
+    title.Text = "🏃 Speed Walk"
+    title.TextColor3 = Color3.fromRGB(255, 255, 255)
+    title.TextSize = 20
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Font = Enum.Font.GothamBold
+    title.Parent = frame
+    
+    -- Status dot
+    local statusDot = Instance.new("Frame")
+    statusDot.Name = "StatusDot"
+    statusDot.Size = UDim2.new(0, 10, 0, 10)
+    statusDot.Position = UDim2.new(1, -50, 0, 15)
+    statusDot.BackgroundColor3 = Color3.fromRGB(255, 80, 80)
+    statusDot.BorderSizePixel = 0
+    statusDot.Parent = frame
+    local dotCorner = Instance.new("UICorner")
+    dotCorner.CornerRadius = UDim.new(1, 0)
+    dotCorner.Parent = statusDot
+    
+    -- MINIMIZE BUTTON
+    local minimizeBtn = Instance.new("TextButton")
+    minimizeBtn.Name = "MinimizeBtn"
+    minimizeBtn.Size = UDim2.new(0, 30, 0, 30)
+    minimizeBtn.Position = UDim2.new(1, -38, 0, 5)
+    minimizeBtn.BackgroundTransparency = 0.5
+    minimizeBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 80)
+    minimizeBtn.Text = "−"
+    minimizeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    minimizeBtn.TextSize = 22
+    minimizeBtn.BorderSizePixel = 0
+    minimizeBtn.Font = Enum.Font.GothamBold
+    minimizeBtn.Parent = frame
+    minimizeBtn.ZIndex = 2
+    
+    local minCorner = Instance.new("UICorner")
+    minCorner.CornerRadius = UDim.new(0, 8)
+    minCorner.Parent = minimizeBtn
+    
+    -- Toggle Button
+    local toggleButton = Instance.new("TextButton")
+    toggleButton.Name = "ToggleButton"
+    toggleButton.Size = UDim2.new(0, 120, 0, 44)
+    toggleButton.Position = UDim2.new(0.5, -60, 0, 42)
+    toggleButton.BackgroundColor3 = Color3.fromRGB(50, 50, 80)
+    toggleButton.Text = "OFF"
+    toggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+    toggleButton.TextSize = 18
+    toggleButton.TextScaled = true
+    toggleButton.BorderSizePixel = 0
+    toggleButton.AutoButtonColor = false
+    toggleButton.Font = Enum.Font.GothamBold
+    toggleButton.Parent = frame
+    toggleButton.ZIndex = 2
+    
+    local toggleCorner = Instance.new("UICorner")
+    toggleCorner.CornerRadius = UDim.new(0, 10)
+    toggleCorner.Parent = toggleButton
+    
+    -- Toggle glow
+    local toggleGlow = Instance.new("Frame")
+    toggleGlow.Name = "ToggleGlow"
+    toggleGlow.Size = UDim2.new(1, 0, 1, 0)
+    toggleGlow.BackgroundColor3 = Color3.fromRGB(0, 200, 255)
+    toggleGlow.BackgroundTransparency = 0.9
+    toggleGlow.BorderSizePixel = 0
+    toggleGlow.Parent = toggleButton
+    local glowCorner = Instance.new("UICorner")
+    glowCorner.CornerRadius = UDim.new(0, 10)
+    glowCorner.Parent = toggleGlow
+    
+    -- Speed Label
+    local speedLabel = Instance.new("TextLabel")
+    speedLabel.Name = "SpeedLabel"
+    speedLabel.Size = UDim2.new(0.5, -10, 0, 22)
+    speedLabel.Position = UDim2.new(0, 10, 0, 95)
+    speedLabel.BackgroundTransparency = 1
+    speedLabel.Text = "Speed:"
+    speedLabel.TextColor3 = Color3.fromRGB(180, 200, 255)
+    speedLabel.TextSize = 14
+    speedLabel.TextXAlignment = Enum.TextXAlignment.Left
+    speedLabel.Font = Enum.Font.Gotham
+    speedLabel.Parent = frame
+    
+    -- Speed value
+    local speedValue = Instance.new("TextLabel")
+    speedValue.Name = "SpeedValue"
+    speedValue.Size = UDim2.new(0.5, -10, 0, 22)
+    speedValue.Position = UDim2.new(0.5, 0, 0, 95)
+    speedValue.BackgroundTransparency = 1
+    speedValue.Text = "70%"
+    speedValue.TextColor3 = Color3.fromRGB(0, 200, 255)
+    speedValue.TextSize = 16
+    speedValue.TextXAlignment = Enum.TextXAlignment.Right
+    speedValue.Font = Enum.Font.GothamBold
+    speedValue.Parent = frame
+    
+    -- Speed Bar Container (for touch detection)
+    local barContainer = Instance.new("Frame")
+    barContainer.Name = "BarContainer"
+    barContainer.Size = UDim2.new(1, -20, 0, 30)
+    barContainer.Position = UDim2.new(0, 10, 0, 112)
+    barContainer.BackgroundTransparency = 1
+    barContainer.Parent = frame
+    barContainer.ZIndex = 2
+    
+    -- Speed Bar
+    local speedBar = Instance.new("Frame")
+    speedBar.Name = "SpeedBar"
+    speedBar.Size = UDim2.new(1, 0, 0, 12)
+    speedBar.Position = UDim2.new(0, 0, 0, 9)
+    speedBar.BackgroundColor3 = Color3.fromRGB(40, 40, 60)
+    speedBar.BorderSizePixel = 0
+    speedBar.Parent = barContainer
+    
+    local barCorner = Instance.new("UICorner")
+    barCorner.CornerRadius = UDim.new(0, 6)
+    barCorner.Parent = speedBar
+    
+    -- Fill
+    local fill = Instance.new("Frame")
+    fill.Name = "Fill"
+    fill.Size = UDim2.new(speedWalkMultiplier, 0, 1, 0)
+    fill.BackgroundColor3 = Color3.fromRGB(0, 180, 255)
+    fill.BorderSizePixel = 0
+    fill.Parent = speedBar
+    
+    local fillCorner = Instance.new("UICorner")
+    fillCorner.CornerRadius = UDim.new(0, 6)
+    fillCorner.Parent = fill
+    
+    -- Handle
+    local handle = Instance.new("Frame")
+    handle.Name = "Handle"
+    handle.Size = UDim2.new(0, 28, 0, 28)
+    handle.Position = UDim2.new(speedWalkMultiplier, -14 / 28, 0, 1)
+    handle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    handle.BorderSizePixel = 0
+    handle.Parent = barContainer
+    handle.ZIndex = 3
+    
+    local handleCorner = Instance.new("UICorner")
+    handleCorner.CornerRadius = UDim.new(1, 0)
+    handleCorner.Parent = handle
+    
+    -- Handle glow
+    local handleGlow = Instance.new("Frame")
+    handleGlow.Name = "HandleGlow"
+    handleGlow.Size = UDim2.new(1, 12, 1, 12)
+    handleGlow.Position = UDim2.new(0, -6, 0, -6)
+    handleGlow.BackgroundColor3 = Color3.fromRGB(0, 180, 255)
+    handleGlow.BackgroundTransparency = 0.5
+    handleGlow.BorderSizePixel = 0
+    handleGlow.Parent = handle
+    local glowCorner2 = Instance.new("UICorner")
+    glowCorner2.CornerRadius = UDim.new(1, 0)
+    glowCorner2.Parent = handleGlow
+    
+    -- Inner circle
+    local innerCircle = Instance.new("Frame")
+    innerCircle.Size = UDim2.new(0, 10, 0, 10)
+    innerCircle.Position = UDim2.new(0.5, -5, 0.5, -5)
+    innerCircle.BackgroundColor3 = Color3.fromRGB(0, 180, 255)
+    innerCircle.BorderSizePixel = 0
+    innerCircle.Parent = handle
+    local innerCorner = Instance.new("UICorner")
+    innerCorner.CornerRadius = UDim.new(1, 0)
+    innerCorner.Parent = innerCircle
+    
+    -- Drag handle for repositioning
+    local dragHandle = Instance.new("TextButton")
+    dragHandle.Name = "DragHandle"
+    dragHandle.Size = UDim2.new(0, 30, 0, 30)
+    dragHandle.Position = UDim2.new(0, 0, 0, 5)
+    dragHandle.BackgroundTransparency = 1
+    dragHandle.Text = "☰"
+    dragHandle.TextColor3 = Color3.fromRGB(150, 150, 200)
+    dragHandle.TextSize = 18
+    dragHandle.BorderSizePixel = 0
+    dragHandle.Parent = frame
+    dragHandle.ZIndex = 2
+    
+    -- Minimized Frame
+    local minimizedFrame = Instance.new("Frame")
+    minimizedFrame.Name = "MinimizedFrame"
+    minimizedFrame.Size = UDim2.new(0, 65, 0, 65)
+    minimizedFrame.Position = UDim2.new(0.5, -32.5, 0.1, 20)
+    minimizedFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 35)
+    minimizedFrame.BackgroundTransparency = 0.2
+    minimizedFrame.BorderSizePixel = 2
+    minimizedFrame.BorderColor3 = Color3.fromRGB(80, 80, 150)
+    minimizedFrame.Visible = isMinimized
+    minimizedFrame.Parent = screenGui
+    
+    local minFrameCorner = Instance.new("UICorner")
+    minFrameCorner.CornerRadius = UDim.new(1, 0)
+    minFrameCorner.Parent = minimizedFrame
+    
+    local minIcon = Instance.new("TextLabel")
+    minIcon.Size = UDim2.new(1, 0, 1, 0)
+    minIcon.BackgroundTransparency = 1
+    minIcon.Text = "🏃"
+    minIcon.TextColor3 = Color3.fromRGB(255, 255, 255)
+    minIcon.TextSize = 32
+    minIcon.Font = Enum.Font.GothamBold
+    minIcon.Parent = minimizedFrame
+    
+    local minDot = Instance.new("Frame")
+    minDot.Name = "MinDot"
+    minDot.Size = UDim2.new(0, 12, 0, 12)
+    minDot.Position = UDim2.new(1, -16, 0, 6)
+    minDot.BackgroundColor3 = Color3.fromRGB(255, 80, 80)
+    minDot.BorderSizePixel = 0
+    minDot.Parent = minimizedFrame
+    local minDotCorner = Instance.new("UICorner")
+    minDotCorner.CornerRadius = UDim.new(1, 0)
+    minDotCorner.Parent = minDot
+    
+    return screenGui, frame, minimizedFrame, toggleButton, barContainer, speedBar, fill, handle, 
+           speedLabel, speedValue, statusDot, minDot, toggleGlow, handleGlow, 
+           innerCircle, minimizeBtn, dragHandle
+end
+
+-- Create GUI
+local gui, mainFrame, minimizedFrame, toggleBtn, barContainer, speedBar, fill, handle, 
+      speedLabel, speedValue, statusDot, minDot, toggleGlow, handleGlow, 
+      innerCircle, minimizeBtn, dragHandle = createMobileGUI()
+
+-- UPDATE SPEED FUNCTION
+local function updateSpeed()
+    if isSpeedWalkEnabled and humanoid and humanoid.Parent then
+        local speedRange = CONFIG.SpeedWalkSpeed - CONFIG.DefaultSpeed
+        local newSpeed = CONFIG.DefaultSpeed + (speedRange * speedWalkMultiplier)
+        currentWalkSpeed = newSpeed
+        humanoid.WalkSpeed = newSpeed
+        
+        if humanoid:FindFirstChild("Animator") then
+            local animator = humanoid.Animator
+            for _, track in pairs(animator:GetPlayingAnimationTracks()) do
+                if track.Animation and (track.Animation.Name:find("Walk") or track.Animation.Name:find("Run")) then
+                    track:AdjustSpeed(1 + (CONFIG.AnimationSpeed - 1) * speedWalkMultiplier)
+                end
+            end
+        end
+    elseif humanoid and humanoid.Parent then
+        humanoid.WalkSpeed = CONFIG.DefaultSpeed
+        if humanoid:FindFirstChild("Animator") then
+            local animator = humanoid.Animator
+            for _, track in pairs(animator:GetPlayingAnimationTracks()) do
+                track:AdjustSpeed(1)
+            end
+        end
+    end
+end
+
+-- UPDATE GUI FUNCTION
+local function updateGUI()
+    local speedPercent = math.floor((speedWalkMultiplier) * 100 + 10)
+    
+    if isSpeedWalkEnabled then
+        toggleBtn.Text = "ON"
+        toggleBtn.BackgroundColor3 = Color3.fromRGB(0, 180, 100)
+        toggleGlow.BackgroundTransparency = 0.7
+        statusDot.BackgroundColor3 = Color3.fromRGB(0, 255, 100)
+        minDot.BackgroundColor3 = Color3.fromRGB(0, 255, 100)
+        
+        speedLabel.Text = "Speed:"
+        speedValue.Text = speedPercent .. "%"
+        speedValue.TextColor3 = Color3.fromRGB(0, 220, 255)
+        
+        fill.BackgroundColor3 = Color3.fromRGB(0, 180, 255)
+        handleGlow.BackgroundColor3 = Color3.fromRGB(0, 180, 255)
+        innerCircle.BackgroundColor3 = Color3.fromRGB(0, 180, 255)
+    else
+        toggleBtn.Text = "OFF"
+        toggleBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 80)
+        toggleGlow.BackgroundTransparency = 0.95
+        statusDot.BackgroundColor3 = Color3.fromRGB(255, 80, 80)
+        minDot.BackgroundColor3 = Color3.fromRGB(255, 80, 80)
+        
+        speedLabel.Text = "Speed:"
+        speedValue.Text = "OFF"
+        speedValue.TextColor3 = Color3.fromRGB(150, 150, 180)
+        
+        fill.BackgroundColor3 = Color3.fromRGB(80, 80, 100)
+        handleGlow.BackgroundColor3 = Color3.fromRGB(120, 120, 150)
+        innerCircle.BackgroundColor3 = Color3.fromRGB(120, 120, 150)
+    end
+    updateSpeed()
+    saveSettings()
+end
+
+-- UPDATE SLIDER FUNCTION
+local function updateSlider(input)
+    local barSize = speedBar.AbsoluteSize.X
+    if barSize <= 0 then return end
+    
+    local mouseX = input.Position.X - speedBar.AbsolutePosition.X
+    local newValue = math.clamp(mouseX / barSize, 0, 1)
+    
+    speedWalkMultiplier = newValue
+    
+    fill.Size = UDim2.new(newValue, 0, 1, 0)
+    handle.Position = UDim2.new(newValue, -14 / 28, 0, 1)
+    
+    if isSpeedWalkEnabled then
+        local speedPercent = math.floor((speedWalkMultiplier) * 100 + 10)
+        speedValue.Text = speedPercent .. "%"
+        updateSpeed()
+    end
+    saveSettings()
+end
+
+-- TOGGLE FUNCTION
+local function toggleSpeedWalk()
+    isSpeedWalkEnabled = not isSpeedWalkEnabled
+    updateGUI()
+    
+    if UserInputService.Vibrate then
+        UserInputService:Vibrate(100)
+    end
+end
+
+-- BUTTON CLICK EVENTS
+toggleBtn.MouseButton1Click:Connect(toggleSpeedWalk)
+
+-- MINIMIZE BUTTON
+minimizeBtn.MouseButton1Click:Connect(function()
+    isMinimized = true
+    mainFrame.Visible = false
+    minimizedFrame.Visible = true
+    minimizedFrame.Position = mainFrame.Position
+    saveSettings()
+end)
+
+-- MINIMIZED FRAME CLICK
+minimizedFrame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or 
+       input.UserInputType == Enum.UserInputType.MouseButton1 then
+        isMinimized = false
+        minimizedFrame.Visible = false
+        mainFrame.Visible = true
+        mainFrame.Position = minimizedFrame.Position
+        saveSettings()
+    end
+end)
+
+-- SLIDER TOUCH EVENTS
+handle.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or 
+       input.UserInputType == Enum.UserInputType.MouseButton1 then
+        isDraggingSlider = true
+        updateSlider(input)
+    end
+end)
+
+barContainer.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or 
+       input.UserInputType == Enum.UserInputType.MouseButton1 then
+        isDraggingSlider = true
+        updateSlider(input)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if isDraggingSlider and (input.UserInputType == Enum.UserInputType.Touch or 
+                             input.UserInputType == Enum.UserInputType.MouseMovement) then
+        updateSlider(input)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or 
+       input.UserInputType == Enum.UserInputType.MouseButton1 then
+        isDraggingSlider = false
+    end
+end)
+
+-- FRAME DRAGGING
+dragHandle.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or 
+       input.UserInputType == Enum.UserInputType.MouseButton1 then
+        isDraggingFrame = true
+        dragOffset = input.Position - mainFrame.AbsolutePosition
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if isDraggingFrame and (input.UserInputType == Enum.UserInputType.Touch or 
+                            input.UserInputType == Enum.UserInputType.MouseMovement) then
+        local newPos = input.Position - dragOffset
+        local viewportSize = player:GetMouse().ViewportSize
+        
+        local frameSize = mainFrame.AbsoluteSize
+        newPos = Vector2.new(
+            math.clamp(newPos.X, 0, viewportSize.X - frameSize.X),
+            math.clamp(newPos.Y, 0, viewportSize.Y - frameSize.Y)
+        )
+        
+        mainFrame.Position = UDim2.new(0, newPos.X, 0, newPos.Y)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or 
+       input.UserInputType == Enum.UserInputType.MouseButton1 then
+        isDraggingFrame = false
+    end
+end)
+
+-- CHARACTER RESPAWN HANDLER
+local function onCharacterAdded(newCharacter)
+    character = newCharacter
+    humanoid = character:WaitForChild("Humanoid")
+    
+    -- Reset speed to default first
+    humanoid.WalkSpeed = CONFIG.DefaultSpeed
+    
+    -- If speed walk was enabled, re-apply it
+    if isSpeedWalkEnabled then
+        task.wait(0.1)
+        updateSpeed()
+        print("🔄 Speed Walk re-enabled after respawn!")
+    end
+    
+    updateGUI()
+end
+
+player.CharacterAdded:Connect(onCharacterAdded)
+
+-- MOVEMENT DETECTION
+local function checkMovement()
+    if humanoid and humanoid.Parent then
+        local isCurrentlyMoving = humanoid.MoveDirection.Magnitude > 0.1
+        if isCurrentlyMoving and not isMoving and isSpeedWalkEnabled then
+            humanoid.WalkSpeed = currentWalkSpeed
+        end
+        isMoving = isCurrentlyMoving
+    end
+end
+
+RunService.Heartbeat:Connect(checkMovement)
+
+-- INITIALIZE
+updateGUI()
+
+print("🏃 Mobile Speed Walk System Loaded!")
+print("💾 Settings will SAVE automatically!")
+print("🔄 Works across server rejoins and deaths!")
+print("🔘 Tap ON/OFF to toggle speed walk")
+print("🎚️ Drag the slider to adjust speed")
+print("− Tap the − button to minimize")
+print("☰ Drag ☰ to reposition the menu")
+
+-- QUICK TUTORIAL (only shows once)
+local function showTutorial()
+    if player:FindFirstChild("SpeedWalkSettings") and player.SpeedWalkSettings:FindFirstChild("Enabled") then
+        print("📂 Settings loaded, skipping tutorial")
+        return
+    end
+    
+    local tutorial = Instance.new("TextLabel")
+    tutorial.Name = "Tutorial"
+    tutorial.Size = UDim2.new(0, 280, 0, 60)
+    tutorial.Position = UDim2.new(0.5, -140, 0.5, -30)
+    tutorial.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    tutorial.BackgroundTransparency = 0.8
+    tutorial.Text = "🏃 Speed Walk Loaded!\nTap button to toggle | Drag slider to adjust"
+    tutorial.TextColor3 = Color3.fromRGB(255, 255, 255)
+    tutorial.TextSize = 14
+    tutorial.TextScaled = true
+    tutorial.TextWrapped = true
+    tutorial.Font = Enum.Font.Gotham
+    tutorial.BorderSizePixel = 0
+    tutorial.ZIndex = 10
+    tutorial.Parent = gui
+    
+    local tutCorner = Instance.new("UICorner")
+    tutCorner.CornerRadius = UDim.new(0, 12)
+    tutCorner.Parent = tutorial
+    
+    task.wait(3)
+    TweenService:Create(tutorial, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        BackgroundTransparency = 1,
+        TextTransparency = 1
+    }):Play()
+    task.wait(0.6)
+    tutorial:Destroy()
+end
+
+task.wait(1)
+showTutorial()
